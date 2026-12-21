@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+*.sqlite3*
+**/.env
+**/.env.*
+**/__pycache__
+investment-planner
+tests
+docs
+scripts
+postman
+*.pdf
+*.pptx
+.dist
+.vscode

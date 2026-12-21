@@ -17,6 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+from database import Postgres
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("BUGFLOW_DB", str(ROOT / "bugflow.sqlite3")))
@@ -34,10 +35,20 @@ DEMO_USERS = [
 ]
 
 
+def production_mode():
+    return bool(os.environ.get("VERCEL")) or os.environ.get("BUGFLOW_ENV", "development").lower() == "production"
+
+
 @contextmanager
 def connect():
-    db = sqlite3.connect(DB_PATH, timeout=15)
-    db.row_factory = sqlite3.Row
+    url = os.environ.get("DATABASE_URL", "")
+    if os.environ.get("VERCEL") and not url:
+        raise RuntimeError("Vercel requires a persistent PostgreSQL DATABASE_URL.")
+    if url:
+        db = Postgres(url)
+    else:
+        db = sqlite3.connect(DB_PATH, timeout=15)
+        db.row_factory = sqlite3.Row
     try:
         yield db
         db.commit()
@@ -55,10 +66,16 @@ def password_hash(password: str, salt: bytes | None = None) -> tuple[bytes, byte
 
 def initialize():
     with connect() as db:
-        db.execute("PRAGMA journal_mode=WAL")
+        if isinstance(db, Postgres):
+            db.execute("SELECT pg_advisory_xact_lock(74830219)")
+        else:
+            db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL, updated_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, salt BLOB NOT NULL, password_hash BLOB NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '')")
-        account_columns = {row[1] for row in db.execute("PRAGMA table_info(accounts)")}
+        if isinstance(db, Postgres):
+            account_columns = {row["column_name"] for row in db.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='accounts'")}
+        else:
+            account_columns = {row[1] for row in db.execute("PRAGMA table_info(accounts)")}
         if "display_name" not in account_columns:
             db.execute("ALTER TABLE accounts ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
         demo_names = {"gaurav": "Gaurav Kalyan", "maya": "Maya Sharma", "arjun": "Arjun Mehta", "neha": "Neha Patel"}
@@ -73,7 +90,7 @@ def initialize():
         db.execute("CREATE INDEX IF NOT EXISTS idx_issue_index_module ON issue_index(module)")
         if not db.execute("SELECT 1 FROM settings WHERE key='token_secret'").fetchone():
             db.execute("INSERT INTO settings(key,value) VALUES('token_secret',?)", (secrets.token_urlsafe(48),))
-        production = os.environ.get("BUGFLOW_ENV", "development").lower() == "production"
+        production = production_mode()
         if production:
             demo_names = [entry[0] for entry in DEMO_USERS]
             if db.execute("SELECT 1 FROM accounts WHERE username IN (" + ",".join("?" for _ in demo_names) + ") LIMIT 1", demo_names).fetchone():
@@ -82,7 +99,7 @@ def initialize():
                 username = os.environ.get("BUGFLOW_ADMIN_USERNAME", "admin").strip().lower()
                 password = os.environ.get("BUGFLOW_ADMIN_PASSWORD", "")
                 name = os.environ.get("BUGFLOW_ADMIN_NAME", "Project Admin").strip()
-                if not re.fullmatch(r"[a-z0-9._-]{3,32}", username) or len(password) < 16 or not name:
+                if not re.fullmatch(r"[a-z0-9._-]{3,32}", username) or username in demo_names or len(password) < 16 or not name:
                     raise RuntimeError("Production setup requires BUGFLOW_ADMIN_PASSWORD (16+ chars) and a valid BUGFLOW_ADMIN_USERNAME.")
                 salt, digest = password_hash(password)
                 db.execute("INSERT INTO accounts(username,salt,password_hash,user_id,role,display_name) VALUES(?,?,?,?,?,?)", (username, salt, digest, "U1", "Admin", name))
@@ -93,7 +110,13 @@ def initialize():
                     db.execute("INSERT INTO accounts(username,salt,password_hash,user_id,role,display_name) VALUES(?,?,?,?,?,?)", (username, salt, digest, user_id, role, demo_names[username]))
         row = db.execute("SELECT json FROM app_state WHERE id=1").fetchone()
         if row:
-            refresh_issue_index(db, json.loads(row["json"]))
+            if not isinstance(db, Postgres):
+                refresh_issue_index(db, json.loads(row["json"]))
+        elif production:
+            accounts = db.execute("SELECT user_id,role,display_name FROM accounts").fetchall()
+            users = [{"id": a["user_id"], "role": a["role"], "name": a["display_name"], "title": a["role"], "color": "purple"} for a in accounts]
+            state = {"users": users, "currentUserId": users[0]["id"], "issues": [], "sprints": [], "releases": [], "activity": [], "theme": "dark"}
+            db.execute("INSERT INTO app_state(id,json,updated_at) VALUES(1,?,?)", (json.dumps(state), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
 
 
 def sign_token(account: sqlite3.Row) -> str:
@@ -328,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/health":
-            self.send_json(200, {"ok": True, "service": "BugFlow", "storage": "SQLite", "mode": "production" if os.environ.get("BUGFLOW_ENV", "development").lower() == "production" else "development"})
+            self.send_json(200, {"ok": True, "service": "BugFlow", "storage": "PostgreSQL" if os.environ.get("DATABASE_URL") else "SQLite", "mode": "production" if production_mode() else "development"})
             return
         if path == "/api/state":
             claims = self.require_user()
@@ -683,6 +706,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204); self.send_header("Allow", "GET, POST, PUT, PATCH, DELETE, OPTIONS"); self.end_headers()
 
     def serve_static(self, requested: str):
+        if requested not in ("/", "/index.html", "/app.js", "/styles.css", "/auth.css"):
+            self.send_json(404, {"error": "File not found."}); return
         target = (ROOT / ("index.html" if requested in ("", "/") else requested.lstrip("/"))).resolve()
         if ROOT not in target.parents and target != ROOT:
             self.send_json(403, {"error": "Forbidden."}); return

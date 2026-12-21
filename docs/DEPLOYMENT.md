@@ -1,5 +1,8 @@
 # BugFlow deployment
 
+For Vercel, follow the [Vercel deployment guide](VERCEL.md) to configure
+the Python entry point and persistent PostgreSQL database.
+
 ## Local presentation
 
 Run `python server.py` or `run.bat` in development mode and open <http://localhost:8080>. To use the signed CI callback locally, set `BUGFLOW_WEBHOOK_SECRET` before starting the server. Keep the database file backed up if you want to retain demo work.
