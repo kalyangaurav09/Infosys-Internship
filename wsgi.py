@@ -1,6 +1,5 @@
 """Vercel WSGI entry point for the existing BugFlow HTTP handler."""
 from io import BytesIO
-import os
 from threading import Lock
 import traceback
 from urllib.parse import quote
@@ -55,9 +54,9 @@ def app(environ, start_response):
     static_request = environ.get("REQUEST_METHOD") == "GET" and path in (
         "/", "/index.html", "/app.js", "/styles.css", "/auth.css")
     if not static_request:
-        if server.on_vercel() and not os.environ.get("DATABASE_URL"):
+        if server.on_vercel() and not server.database_url():
             return error_response(start_response, "503 Service Unavailable",
-                                  "Set DATABASE_URL in the Vercel environment and redeploy.")
+                                  "Set DATABASE_URL or connect a PostgreSQL integration in Vercel, then redeploy.")
         try:
             ensure_initialized()
         except Exception as exc:

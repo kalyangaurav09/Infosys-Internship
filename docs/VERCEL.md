@@ -12,7 +12,8 @@ The repository root contains the BugFlow application. The separate
    Leave the framework, build and output settings at their defaults.
 3. Set these environment variables in each deployment environment.
    - `DATABASE_URL` is the PostgreSQL connection URL, including the provider's
-     TLS parameters.
+     TLS parameters. The app also accepts `POSTGRES_URL` from a connected
+     PostgreSQL integration when `DATABASE_URL` is unset.
    - `BUGFLOW_ADMIN_USERNAME` is the initial admin username, for example
      `projectadmin`.
    - `BUGFLOW_ADMIN_PASSWORD` is a unique secret of at least 16 characters.
@@ -25,6 +26,9 @@ The first request initializes the schema and creates the admin in an empty
 database. Demo accounts are disabled on Vercel. Changing the bootstrap
 password after initialization does not change an existing account's password.
 Keep secrets in Vercel environment settings and back up the database.
+The root `.env.example` lists the required names. Fill in the values in
+Vercel's environment settings and redeploy. The example file is a reference
+and does not configure the deployed project.
 
 ## Troubleshooting
 

@@ -43,9 +43,14 @@ def production_mode():
     return on_vercel() or os.environ.get("BUGFLOW_ENV", "development").lower() == "production"
 
 
+def database_url():
+    return next((value for key in ("DATABASE_URL", "POSTGRES_URL")
+                 if (value := os.environ.get(key, "").strip())), "")
+
+
 @contextmanager
 def connect():
-    url = os.environ.get("DATABASE_URL", "")
+    url = database_url()
     if on_vercel() and not url:
         raise RuntimeError("Vercel requires a persistent PostgreSQL DATABASE_URL.")
     if url:
@@ -355,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/health":
-            self.send_json(200, {"ok": True, "service": "BugFlow", "storage": "PostgreSQL" if os.environ.get("DATABASE_URL") else "SQLite", "mode": "production" if production_mode() else "development"})
+            self.send_json(200, {"ok": True, "service": "BugFlow", "storage": "PostgreSQL" if database_url() else "SQLite", "mode": "production" if production_mode() else "development"})
             return
         if path == "/api/state":
             claims = self.require_user()
