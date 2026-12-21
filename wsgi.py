@@ -1,6 +1,8 @@
 """Vercel WSGI entry point for the existing BugFlow HTTP handler."""
 from io import BytesIO
+import os
 from threading import Lock
+import traceback
 from urllib.parse import quote
 
 import server
@@ -34,8 +36,46 @@ def ensure_initialized():
             _initialized = True
 
 
+def error_response(start_response, status, message):
+    import json
+    body = json.dumps({"error": message}).encode("utf-8")
+    start_response(status, [("Content-Type", "application/json; charset=utf-8"),
+                            ("Content-Length", str(len(body))), ("Cache-Control", "no-store")])
+    return [body]
+
+
+def log_failure(stage, exc):
+    # Exception messages from database drivers can contain connection details.
+    print(f"BugFlow {stage} failed: {type(exc).__name__}", flush=True)
+    print("".join(traceback.format_tb(exc.__traceback__)), flush=True)
+
+
 def app(environ, start_response):
-    ensure_initialized()
+    path = environ.get("PATH_INFO") or "/"
+    static_request = environ.get("REQUEST_METHOD") == "GET" and path in (
+        "/", "/index.html", "/app.js", "/styles.css", "/auth.css")
+    if not static_request:
+        if server.on_vercel() and not os.environ.get("DATABASE_URL"):
+            return error_response(start_response, "503 Service Unavailable",
+                                  "Set DATABASE_URL in the Vercel environment and redeploy.")
+        try:
+            ensure_initialized()
+        except Exception as exc:
+            log_failure("database initialization", exc)
+            if isinstance(exc, RuntimeError) and str(exc).startswith("Production setup requires"):
+                message = "Configure BUGFLOW_ADMIN_USERNAME, BUGFLOW_ADMIN_PASSWORD and BUGFLOW_ADMIN_NAME, then redeploy."
+            else:
+                message = "Database unavailable. Check DATABASE_URL and database access in Vercel."
+            return error_response(start_response, "503 Service Unavailable", message)
+    try:
+        return serve_request(environ, start_response)
+    except Exception as exc:
+        log_failure("request", exc)
+        return error_response(start_response, "500 Internal Server Error",
+                              "The workspace could not complete this request. Check Vercel runtime logs.")
+
+
+def serve_request(environ, start_response):
     try:
         length = int(environ.get("CONTENT_LENGTH") or "0")
     except ValueError:

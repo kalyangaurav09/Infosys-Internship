@@ -26,6 +26,18 @@ database. Demo accounts are disabled on Vercel. Changing the bootstrap
 password after initialization does not change an existing account's password.
 Keep secrets in Vercel environment settings and back up the database.
 
+## Troubleshooting
+
+- If the domain shows `DEPLOYMENT_NOT_FOUND`, open the project in Vercel,
+  confirm the latest deployment is Ready, and assign the domain to it under
+  Settings → Domains. Check that the project is connected to this repository
+  and its production branch is `main`.
+- If the homepage loads but sign-in reports a setup error, open Settings →
+  Environment Variables and add the database URL and admin settings to the
+  Production environment. Redeploy after changing variables.
+- For a remaining 500, open the deployment's Runtime Logs and inspect the
+  first error for the failed request.
+
 ## Limits and operations
 
 - Vercel requires durable external storage. The app refuses to use local

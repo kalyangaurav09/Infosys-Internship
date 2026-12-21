@@ -35,14 +35,18 @@ DEMO_USERS = [
 ]
 
 
+def on_vercel():
+    return bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+
+
 def production_mode():
-    return bool(os.environ.get("VERCEL")) or os.environ.get("BUGFLOW_ENV", "development").lower() == "production"
+    return on_vercel() or os.environ.get("BUGFLOW_ENV", "development").lower() == "production"
 
 
 @contextmanager
 def connect():
     url = os.environ.get("DATABASE_URL", "")
-    if os.environ.get("VERCEL") and not url:
+    if on_vercel() and not url:
         raise RuntimeError("Vercel requires a persistent PostgreSQL DATABASE_URL.")
     if url:
         db = Postgres(url)
